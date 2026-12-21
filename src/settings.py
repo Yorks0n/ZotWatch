@@ -26,6 +26,7 @@ class ZoteroApiConfig(BaseModel):
 class ZoteroConfig(BaseModel):
     mode: str = "api"
     api: ZoteroApiConfig = Field(default_factory=ZoteroApiConfig)
+    require_abstract_for_profile: bool = False
 
     @validator("mode")
     def validate_mode(cls, value: str) -> str:

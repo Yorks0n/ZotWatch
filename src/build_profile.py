@@ -13,6 +13,7 @@ from .computational_state import (
     StateManager,
     descriptor_for_vectorizer,
     expectation_from_snapshot,
+    select_profile_items,
 )
 from .models import ProfileArtifacts, ZoteroItem
 from .settings import Settings
@@ -50,20 +51,35 @@ class ProfileBuilder:
         if next(iter(self.storage.iter_items()), None) is None:
             raise RuntimeError("No items found in storage; run ingest before building profile.")
         snapshot = self.storage.read_profile_snapshot()
-        items = list(snapshot.items)
+        require_abstract = bool(
+            getattr(getattr(self.settings, "zotero", None), "require_abstract_for_profile", False)
+        )
+        items = list(select_profile_items(snapshot.items, require_abstract=require_abstract))
         if not items:
-            raise RuntimeError("No items found in storage; run ingest before building profile.")
+            raise RuntimeError("No items eligible for profile building found in storage; run ingest before building profile.")
 
         descriptor = descriptor_for_vectorizer(self.vectorizer)
-        logger.info("Vectorizing %d library items", len(items))
+        excluded_count = len(snapshot.items) - len(items)
+        if excluded_count:
+            logger.info(
+                "Vectorizing %d library items (excluded %d non-bibliographic or abstractless items)",
+                len(items),
+                excluded_count,
+            )
+        else:
+            logger.info("Vectorizing %d library items", len(items))
         texts = [item.content_for_embedding() for item in items]
         vectors = self.vectorizer.encode(texts)
         profile_summary = self._summarize(items, vectors)
-        expectation = expectation_from_snapshot(snapshot, descriptor)
+        expectation = expectation_from_snapshot(
+            snapshot, descriptor, require_abstract=require_abstract
+        )
 
         def verify_current() -> StateExpectation:
             current = self.storage.read_profile_snapshot()
-            return expectation_from_snapshot(current, descriptor)
+            return expectation_from_snapshot(
+                current, descriptor, require_abstract=require_abstract
+            )
 
         handle = self.state_manager.publish_generation(
             expectation=expectation,

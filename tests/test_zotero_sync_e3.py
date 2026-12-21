@@ -540,3 +540,25 @@ def test_unchanged_replay_counts_legacy_updated_without_actual_change(storage, s
     assert stats.updated == 1
     assert (stats.applied_inserted, stats.applied_changed, stats.applied_removed) == (0, 0, 0)
     assert_success_revisions(stats, 10, 20)
+
+
+def test_non_bibliographic_items_are_excluded_during_ingest(storage, settings, monkeypatch):
+    paper = remote_item("PAPER1", 20, "Actual paper")
+    attachment = remote_item("ATT1", 20, "Full Text PDF")
+    attachment["data"]["itemType"] = "attachment"
+    note = remote_item("NOTE1", 20, "Reading note")
+    note["data"]["itemType"] = "note"
+    annotation = remote_item("ANN1", 20, "Highlight")
+    annotation["data"]["itemType"] = "annotation"
+
+    script = ScriptedRequests(response([paper, attachment, note, annotation], 20))
+    monkeypatch.setattr(ingest, "request_with_retry", script)
+
+    stats = ingest.ZoteroIngestor(storage, settings).run(full=True)
+
+    assert keys(storage) == ["PAPER1"]
+    assert stats.fetched == 4
+    assert stats.updated == 1
+    assert stats.applied_inserted == 1
+    assert_success_revisions(stats, None, 20)
+

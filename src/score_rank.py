@@ -65,7 +65,16 @@ class WorkRanker:
                         raise StateCompatibilityError(
                             "A committed profile SQLite mirror is required for ranking"
                         ) from exc
-                    expectation = expectation_from_snapshot(snapshot, descriptor)
+                    require_abstract = bool(
+                        getattr(
+                            getattr(self.settings, "zotero", None),
+                            "require_abstract_for_profile",
+                            False,
+                        )
+                    )
+                    expectation = expectation_from_snapshot(
+                        snapshot, descriptor, require_abstract=require_abstract
+                    )
                     state_handle = manager.load_current(expectation)
             finally:
                 if owned_storage:

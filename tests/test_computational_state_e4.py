@@ -253,3 +253,28 @@ def test_failed_identity_rebind_preserves_old_mirror(storage, settings, monkeypa
     assert storage.library_identity_sha256() is None
     assert storage.last_modified_version() == 10
     assert [item.key for item in storage.iter_items()] == ["OLD"]
+
+
+def test_require_abstract_for_profile_excludes_title_only_items(workspace, library, settings):
+    settings.zotero.require_abstract_for_profile = True
+    library.set_metadata("library_identity_sha256", "a" * 64)
+    library.set_last_modified_version(10)
+
+    # library fixture contains LIB1 (with abstract) and LIB2 (title only).
+    handle, artifacts = ensure(workspace, library, settings, FixedVectors())
+    assert handle.manifest.library.item_count == 1
+    assert handle.manifest.index.ntotal == 1
+    assert handle.profile["item_count"] == 1
+    # Title-only item remains in SQLite mirror for deduplication.
+    assert sorted(item.key for item in library.iter_items()) == ["LIB1", "LIB2"]
+
+    # WorkRanker loads the same generation cleanly with matching setting.
+    ranker = WorkRanker(workspace, settings, FixedVectors())
+    assert ranker.state_handle.generation_id == artifacts.generation_id
+
+    # Switching require_abstract_for_profile invalidates state reuse.
+    settings.zotero.require_abstract_for_profile = False
+    rebuilt, _ = ensure(workspace, library, settings, FixedVectors())
+    assert rebuilt.generation_id != handle.generation_id
+    assert rebuilt.manifest.library.item_count == 2
+

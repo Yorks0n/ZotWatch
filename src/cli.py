@@ -392,8 +392,13 @@ def _ensure_computational_state(
     force: bool,
 ):
     descriptor = descriptor_for_vectorizer(vectorizer)
+    require_abstract = bool(
+        getattr(getattr(settings, "zotero", None), "require_abstract_for_profile", False)
+    )
     snapshot = storage.read_profile_snapshot()
-    expectation = expectation_from_snapshot(snapshot, descriptor)
+    expectation = expectation_from_snapshot(
+        snapshot, descriptor, require_abstract=require_abstract
+    )
     if not force:
         try:
             handle = manager.load_current(expectation)
@@ -415,7 +420,9 @@ def _ensure_computational_state(
     )
     artifacts = builder.run(lease=lease)
     current_snapshot = storage.read_profile_snapshot()
-    current_expectation = expectation_from_snapshot(current_snapshot, descriptor)
+    current_expectation = expectation_from_snapshot(
+        current_snapshot, descriptor, require_abstract=require_abstract
+    )
     handle = manager.load_current(current_expectation)
     return handle, artifacts
 

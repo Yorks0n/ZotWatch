@@ -8,7 +8,7 @@ from typing import Dict, Iterable, Optional, Set
 
 import requests
 
-from .computational_state import StateLease
+from .computational_state import NON_BIBLIOGRAPHIC_ITEM_TYPES, StateLease
 from .http_utils import request_with_retry
 from .models import ZoteroItem
 from .settings import Settings
@@ -58,6 +58,7 @@ class StagedRemoteItem:
     content_hash: str
     trashed: bool
     raw_signature: str
+    excluded: bool = False
 
 
 @dataclass
@@ -74,11 +75,19 @@ class AcquisitionResult:
 
     @property
     def active_items(self) -> Dict[str, StagedRemoteItem]:
-        return {key: staged for key, staged in self.items.items() if not staged.trashed}
+        return {
+            key: staged
+            for key, staged in self.items.items()
+            if not staged.trashed and not staged.excluded
+        }
 
     @property
     def trashed_keys(self) -> Set[str]:
         return {key for key, staged in self.items.items() if staged.trashed}
+
+    @property
+    def excluded_keys(self) -> Set[str]:
+        return {key for key, staged in self.items.items() if staged.excluded}
 
 
 class ZoteroClient:
@@ -227,11 +236,15 @@ def _stage_remote_item(raw_item: object) -> StagedRemoteItem:
         ",".join(zot_item.creators),
         ",".join(zot_item.tags),
     )
+    item_type = data.get("itemType")
+    excluded = isinstance(item_type, str) and item_type in NON_BIBLIOGRAPHIC_ITEM_TYPES
+
     return StagedRemoteItem(
         item=zot_item,
         content_hash=content_hash,
         trashed=trashed,
         raw_signature=signature,
+        excluded=excluded,
     )
 
 
@@ -285,7 +298,7 @@ class ZoteroIngestor:
             return stats
 
         active_items = result.active_items
-        removal_keys = result.trashed_keys | result.deleted_keys
+        removal_keys = result.trashed_keys | result.excluded_keys | result.deleted_keys
         apply_result = self.storage.apply_zotero_sync(
             ((staged.item, staged.content_hash) for staged in active_items.values()),
             removal_keys,
@@ -370,7 +383,7 @@ class ZoteroIngestor:
             for raw_item in payload:
                 remote = _stage_remote_item(raw_item)
                 fetched += 1
-                if not remote.trashed:
+                if not remote.trashed and not remote.excluded:
                     updated += 1
                 existing = staged.get(remote.item.key)
                 if existing is None or remote.item.version > existing.item.version:

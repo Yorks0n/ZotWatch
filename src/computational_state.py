@@ -361,21 +361,66 @@ class StateExpectation:
     profile_config_sha256: str
 
 
+NON_BIBLIOGRAPHIC_ITEM_TYPES = frozenset({"attachment", "note", "annotation"})
+
+
+def is_bibliographic_item(item: ZoteroItem) -> bool:
+    raw = item.raw.get("data", {}) if isinstance(item.raw, dict) else {}
+    if not isinstance(raw, dict):
+        raw = {}
+    item_type = raw.get("itemType")
+    if isinstance(item_type, str) and item_type in NON_BIBLIOGRAPHIC_ITEM_TYPES:
+        return False
+    if raw.get("deleted") in (True, 1):
+        return False
+    return True
+
+
+def select_profile_items(
+    items: Iterable[ZoteroItem],
+    *,
+    require_abstract: bool = False,
+) -> tuple[ZoteroItem, ...]:
+    selected: list[ZoteroItem] = []
+    for item in sorted(items, key=lambda value: value.key):
+        if not is_bibliographic_item(item):
+            continue
+        if require_abstract and not (item.abstract or "").strip():
+            continue
+        selected.append(item)
+    return tuple(selected)
+
+
 def expectation_from_snapshot(
     snapshot: Any,
     descriptor: EmbeddingRuntimeDescriptor,
     *,
     profile_config_sha256: str | None = None,
+    require_abstract: bool = False,
 ) -> StateExpectation:
+    selected = select_profile_items(snapshot.items, require_abstract=require_abstract)
+    if len(selected) == len(snapshot.items):
+        snapshot_sha256 = snapshot.snapshot_sha256
+        input_set_sha256 = snapshot.embedding_input_set_sha256
+    else:
+        snapshot_sha256, input_set_sha256 = library_snapshot_fingerprints(selected)
+    semantic_overrides = (
+        {"item_selection": "bibliographic-with-abstract-v1"}
+        if require_abstract
+        else None
+    )
     return StateExpectation(
         library_identity_sha256=snapshot.library_identity_sha256,
         library_revision=snapshot.revision,
-        library_snapshot_sha256=snapshot.snapshot_sha256,
-        embedding_input_set_sha256=snapshot.embedding_input_set_sha256,
-        item_count=len(snapshot.items),
+        library_snapshot_sha256=snapshot_sha256,
+        embedding_input_set_sha256=input_set_sha256,
+        item_count=len(selected),
         embedding=descriptor,
         profile_config_sha256=(
-            profile_config_sha256 or profile_config_fingerprint(descriptor)
+            profile_config_sha256
+            or profile_config_fingerprint(
+                descriptor, semantic_overrides=semantic_overrides
+            )
         ),
     )
 
@@ -798,6 +843,7 @@ __all__ = [
     "ComputationalStateError",
     "CurrentPointer",
     "EmbeddingRuntimeDescriptor",
+    "NON_BIBLIOGRAPHIC_ITEM_TYPES",
     "StateChangedDuringBuild",
     "StateCompatibilityError",
     "StateCorruptionError",
@@ -813,9 +859,11 @@ __all__ = [
     "embedding_input_fingerprint",
     "expectation_from_snapshot",
     "installed_engine_version",
+    "is_bibliographic_item",
     "library_snapshot_fingerprints",
     "profile_config_fingerprint",
     "pseudonymous_library_identity",
+    "select_profile_items",
     "sha256_bytes",
     "sha256_file",
 ]
